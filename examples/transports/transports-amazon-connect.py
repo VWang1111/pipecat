@@ -15,6 +15,7 @@ The agent is on a voice contact when Connect negotiates audio, and on a chat con
 """
 
 import os
+from typing import cast
 
 from dotenv import load_dotenv
 from loguru import logger
@@ -78,8 +79,8 @@ async def end_call(params: FunctionCallParams, outcome: str, reason: str):
 
 
 async def run_bot(transport: FastAPIWebsocketTransport, runner_args: RunnerArguments):
-    call: AmazonConnectCallData = runner_args.call_data
-    serializer: ConnectA2ASerializer = transport.serializer
+    call = cast(AmazonConnectCallData, runner_args.call_data)
+    serializer = cast(ConnectA2ASerializer, transport.serializer)
 
     llm = DeepgramLLMService(
         api_key=os.environ["DEEPGRAM_API_KEY"],

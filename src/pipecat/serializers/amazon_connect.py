@@ -49,7 +49,7 @@ import json
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, cast
 
 from loguru import logger
 
@@ -73,7 +73,7 @@ from pipecat.frames.frames import (
     TTSStoppedFrame,
     TTSTextFrame,
 )
-from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_context import LLMContext, LLMContextMessage
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.serializers.base_serializer import FrameSerializer
 
@@ -114,7 +114,7 @@ def is_init_session(message: dict[str, Any]) -> bool:
         return False
 
 
-def history_to_messages(history: list[dict[str, Any]]) -> list[dict[str, str]]:
+def history_to_messages(history: list[dict[str, Any]]) -> list[LLMContextMessage]:
     """Convert the conversation history from ``INIT_SESSION`` to LLM context messages.
 
     Args:
@@ -129,7 +129,7 @@ def history_to_messages(history: list[dict[str, Any]]) -> list[dict[str, str]]:
         if text:
             role = "user" if item.get("role") == "ROLE_USER" else "assistant"
             messages.append({"role": role, "content": text})
-    return messages
+    return cast(list[LLMContextMessage], messages)
 
 
 def finish_message(finish_type: str = "COMPLETE", reason: str = "") -> OutputTransportMessageFrame:
