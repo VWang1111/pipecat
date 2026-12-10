@@ -45,12 +45,22 @@ load_dotenv(override=True)
 
 INSTRUCTIONS = (
     "You are a friendly assistant for a contact center. Keep replies to one or two short "
-    "sentences of plain language, without lists or markdown. When the customer is done, or asks "
-    "for a person, call end_call."
+    "sentences of plain language, without lists or markdown. You can look up the weather with "
+    "get_weather. When the customer is done, or asks for a person, call end_call."
 )
 
 # The runner turns on audio and sets up the serializer from Connect's INIT_SESSION.
 transport_params = {"amazon_connect": lambda: FastAPIWebsocketParams()}
+
+
+async def get_weather(params: FunctionCallParams, city: str):
+    """Get the current weather for a city.
+
+    Args:
+        city: The city to look up, for example "Seattle".
+    """
+    # A stand-in for a real weather API.
+    await params.result_callback({"city": city, "conditions": "partly cloudy", "temperature_f": 61})
 
 
 async def end_call(params: FunctionCallParams, outcome: str, reason: str):
@@ -73,7 +83,7 @@ async def run_bot(transport: FastAPIWebsocketTransport, runner_args: RunnerArgum
         settings=DeepgramLLMService.Settings(system_instruction=INSTRUCTIONS),
     )
     # Connect re-sends the conversation so far on every connection.
-    context = LLMContext(history_to_messages(call.history), tools=[end_call])
+    context = LLMContext(history_to_messages(call.history), tools=[get_weather, end_call])
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(context)
 
     if call.is_audio:
