@@ -1833,17 +1833,22 @@ def _setup_telephony_routes(app: FastAPI, args: argparse.Namespace, ws_used_toke
 
     a2a_sockets: set[WebSocket] = set()
 
-    if args.transport == "amazon_connect":
+    @asynccontextmanager
+    async def close_a2a_sockets(app: FastAPI):
+        yield
+        # 1012 (service restart) makes Amazon Connect reconnect a live voice session once.
+        for socket in list(a2a_sockets):
+            with suppress(Exception):
+                await socket.close(code=1012)
 
-        @asynccontextmanager
-        async def close_a2a_sockets(app: FastAPI):
-            yield
-            # 1012 (service restart) makes Amazon Connect reconnect a live voice session once.
-            for socket in list(a2a_sockets):
-                with suppress(Exception):
-                    await socket.close(code=1012)
+    _add_lifespan_to_app(app, close_a2a_sockets)
 
-        _add_lifespan_to_app(app, close_a2a_sockets)
+    def _is_amazon_connect_request(websocket: WebSocket) -> bool:
+        # Connect marks its upgrade request with the A2A extensions header, which lets the
+        # runner tell it apart from other providers before the connection is accepted.
+        if args.transport == "amazon_connect":
+            return True
+        return args.transport is None and "a2a-extensions" in websocket.headers
 
     async def _handle_amazon_connect_ws(websocket: WebSocket):
         """Authenticate with the API key Connect sends as a bearer token, then run the bot."""
@@ -1851,7 +1856,7 @@ def _setup_telephony_routes(app: FastAPI, args: argparse.Namespace, ws_used_toke
 
         api_key = os.environ.get("AMAZON_CONNECT_A2A_API_KEY", "")
         bearer = websocket.headers.get("authorization", "")
-        if not api_key or not hmac.compare_digest(bearer, f"Bearer {api_key}"):
+        if not api_key or not hmac.compare_digest(bearer.encode(), f"Bearer {api_key}".encode()):
             logger.warning(
                 "Amazon Connect connection rejected: invalid bearer token"
                 if api_key
@@ -1868,7 +1873,7 @@ def _setup_telephony_routes(app: FastAPI, args: argparse.Namespace, ws_used_toke
             a2a_sockets.discard(websocket)
 
     async def _handle_telephony_ws(websocket: WebSocket, path_token: str | None = None):
-        if args.transport == "amazon_connect":
+        if _is_amazon_connect_request(websocket):
             await _handle_amazon_connect_ws(websocket)
             return
         if args.ws_auth == "token":

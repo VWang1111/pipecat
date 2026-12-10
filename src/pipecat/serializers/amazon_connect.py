@@ -108,9 +108,11 @@ def is_init_session(message: dict[str, Any]) -> bool:
     try:
         params = message["params"]["message"]
         return (
-            message["method"] == "SendMessage" and params["metadata"][_EVENT_TYPE] == "INIT_SESSION"
+            message["method"] == "SendMessage"
+            and params["metadata"][_EVENT_TYPE] == "INIT_SESSION"
+            and isinstance(params["parts"][0]["data"]["initSession"], dict)
         )
-    except (KeyError, TypeError):
+    except (KeyError, IndexError, TypeError):
         return False
 
 

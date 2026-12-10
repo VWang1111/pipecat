@@ -797,7 +797,9 @@ async def _create_telephony_transport(
         # INIT_SESSION decides voice or chat; the serializer answers it before the transport
         # starts reading, and the pipeline then starts on the next message.
         reply = serializer.take_raw_reply(await serializer.deserialize(call_data["init_message"]))
-        await websocket.send_text(cast(str, reply))
+        if reply is None:
+            raise ValueError("The Amazon Connect serializer produced no INIT_SESSION reply")
+        await websocket.send_text(reply)
         params.serializer = serializer
         params.audio_in_enabled = params.audio_out_enabled = serializer.is_audio_session
         # Silence filler would open response tasks that never close, and Connect needs audio

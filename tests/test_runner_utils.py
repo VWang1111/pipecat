@@ -343,6 +343,16 @@ class TestAmazonConnect(unittest.IsolatedAsyncioTestCase):
         # CHANNEL_STATE follows INIT_SESSION and is left for the serializer.
         self.assertEqual(messages.index, 1)
 
+    async def test_incomplete_init_session_is_not_detected_as_amazon_connect(self):
+        incomplete = json.loads(_connect_init_message(audio=True))
+        del incomplete["params"]["message"]["parts"][0]["data"]["initSession"]
+        ws = MagicMock()
+        ws.iter_text.return_value = MockAsyncIterator([json.dumps(incomplete)])
+
+        transport_type, _ = await parse_telephony_websocket(ws)
+
+        self.assertEqual(transport_type, "unknown")
+
     async def test_chat_session_is_not_audio(self):
         ws = MagicMock()
         ws.iter_text.return_value = MockAsyncIterator([_connect_init_message(audio=False)])
@@ -360,7 +370,9 @@ class TestAmazonConnect(unittest.IsolatedAsyncioTestCase):
 
         from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams
 
-        transport = await create_transport(args, {"amazon_connect": FastAPIWebsocketParams})
+        transport = await create_transport(
+            args, {"amazon_connect": lambda: FastAPIWebsocketParams()}
+        )
         return ws, args, transport
 
     async def test_create_transport_answers_init_and_configures_voice(self):
@@ -374,6 +386,13 @@ class TestAmazonConnect(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(params.audio_in_enabled and params.audio_out_enabled)
         self.assertFalse(params.audio_out_auto_silence)
         self.assertGreaterEqual(params.audio_out_pacing_factor, 2.0)
+
+    async def test_create_transport_raises_when_the_serializer_has_no_init_reply(self):
+        from pipecat.serializers.amazon_connect import ConnectA2ASerializer
+
+        with patch.object(ConnectA2ASerializer, "take_raw_reply", return_value=None):
+            with self.assertRaises(ValueError):
+                await self._create(audio=True)
 
     async def test_create_transport_disables_audio_for_chat(self):
         _, _, transport = await self._create(audio=False)

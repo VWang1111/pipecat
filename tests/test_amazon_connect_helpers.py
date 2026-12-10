@@ -10,7 +10,7 @@ import pytest
 
 from pipecat.frames.frames import InputTransportMessageFrame
 from pipecat.processors.frame_processor import FrameDirection
-from pipecat.serializers.amazon_connect import TEXT_INPUT_MESSAGE_TYPE
+from pipecat.serializers.amazon_connect import TEXT_INPUT_MESSAGE_TYPE, is_init_session
 
 
 class TestHelpers:
@@ -49,3 +49,36 @@ class TestHelpers:
         )
         assert context.messages[-1] == {"role": "user", "content": "my bill"}
         assert isinstance(pushed[0], LLMRunFrame)
+
+
+class TestIsInitSession:
+    EVENT = "https://docs.aws.amazon.com/connect/a2a/ext/v1/eventType"
+
+    def message(self, parts, event="INIT_SESSION"):
+        return {
+            "method": "SendMessage",
+            "params": {"message": {"parts": parts, "metadata": {self.EVENT: event}}},
+        }
+
+    def test_a_complete_init_session_is_recognized(self):
+        parts = [{"data": {"initSession": {}}}]
+        assert is_init_session(self.message(parts))
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            {},
+            {"method": "SendMessage", "params": {}},
+            {"method": "GetTask", "params": {"message": {"parts": [], "metadata": {}}}},
+        ],
+    )
+    def test_other_messages_are_not(self, message):
+        assert not is_init_session(message)
+
+    @pytest.mark.parametrize("parts", [[], [{}], [{"data": {}}], [{"data": {"initSession": 1}}]])
+    def test_an_incomplete_init_session_is_not(self, parts):
+        assert not is_init_session(self.message(parts))
+
+    def test_another_event_is_not(self):
+        parts = [{"data": {"initSession": {}}}]
+        assert not is_init_session(self.message(parts, event="CHANNEL_STATE"))
