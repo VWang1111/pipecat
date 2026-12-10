@@ -19,7 +19,7 @@ import os
 from dotenv import load_dotenv
 from loguru import logger
 
-from pipecat.frames.frames import LLMRunFrame
+from pipecat.frames.frames import FunctionCallResultProperties, LLMRunFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineWorker, ProcessorUnusablePolicy
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -70,7 +70,10 @@ async def end_call(params: FunctionCallParams, outcome: str, reason: str):
         outcome: COMPLETE if the customer's request is done, ESCALATE if they need a person.
         reason: One short sentence explaining why.
     """
-    await params.result_callback({"status": "handing back"})
+    # No answer follows: the hand-back ends the conversation.
+    await params.result_callback(
+        {"status": "handing back"}, properties=FunctionCallResultProperties(run_llm=False)
+    )
     await params.llm.push_frame(finish_message(outcome.upper(), reason))
 
 
