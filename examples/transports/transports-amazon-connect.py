@@ -98,7 +98,7 @@ async def run_bot(transport: FastAPIWebsocketTransport, runner_args: RunnerArgum
                 user_aggregator,
                 llm,
                 DeepgramTTSService(api_key=os.environ["DEEPGRAM_API_KEY"]),
-                ConnectA2ATurnProcessor(),
+                ConnectA2ATurnProcessor(context),
                 transport.output(),
                 assistant_aggregator,
             ]
@@ -110,7 +110,7 @@ async def run_bot(transport: FastAPIWebsocketTransport, runner_args: RunnerArgum
                 ConnectA2AChatInput(context),
                 user_aggregator,
                 llm,
-                ConnectA2ATurnProcessor(),
+                ConnectA2ATurnProcessor(context),
                 transport.output(),
                 assistant_aggregator,
             ]
