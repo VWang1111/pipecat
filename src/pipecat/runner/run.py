@@ -1837,9 +1837,9 @@ def _setup_telephony_routes(app: FastAPI, args: argparse.Namespace, ws_used_toke
     async def close_a2a_sockets(app: FastAPI):
         yield
         # 1012 (service restart) makes Amazon Connect reconnect a live voice session once.
-        for socket in list(a2a_sockets):
+        for connection in list(a2a_sockets):
             with suppress(Exception):
-                await socket.close(code=1012)
+                await connection.close(code=1012)
 
     _add_lifespan_to_app(app, close_a2a_sockets)
 
