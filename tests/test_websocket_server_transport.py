@@ -23,7 +23,7 @@ from unittest.mock import AsyncMock
 
 import websockets
 
-from pipecat.frames.frames import EndFrame, Frame, OutputAudioRawFrame
+from pipecat.frames.frames import EndFrame, Frame, OutputAudioRawFrame, TextFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.serializers.base_serializer import FrameSerializer
@@ -235,11 +235,21 @@ class TestWriteAudioFramePacesWrittenFrames(unittest.IsolatedAsyncioTestCase):
         """Pacing follows the frames taken, not the payloads that go out."""
         output = self._make_output(_CoalescingSerializer())
 
-        written = [await output.write_audio_frame(self._audio_frame()) for _ in range(9)]
+        written = [await output.write_frame(self._audio_frame()) for _ in range(9)]
 
         self.assertEqual(written, [True] * 9)
         self.assertEqual(output._write_audio_sleep.await_count, 9)
         self.assertEqual(output._websocket.send.await_count, 3)
+
+    async def test_every_payload_of_a_list_is_sent_in_order(self):
+        serializer = _CoalescingSerializer()
+        serializer.serialize = AsyncMock(return_value=["first", b"second"])
+        output = self._make_output(serializer)
+
+        self.assertTrue(await output.write_frame(TextFrame("hello")))
+
+        sent = [call.args[0] for call in output._websocket.send.await_args_list]
+        self.assertEqual(sent, ["first", b"second"])
 
 
 if __name__ == "__main__":

@@ -30,7 +30,6 @@ from pipecat.runner.utils import create_transport
 from pipecat.serializers.amazon_connect import (
     ConnectA2AChatInput,
     ConnectA2ASerializer,
-    ConnectA2ATurnProcessor,
     finish_message,
     history_to_messages,
 )
@@ -89,6 +88,7 @@ async def run_bot(transport: FastAPIWebsocketTransport, runner_args: RunnerArgum
     # Connect re-sends the conversation so far on every connection.
     context = LLMContext(history_to_messages(call.history), tools=[get_weather, end_call])
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(context)
+    serializer.set_context(context)
 
     if call.is_audio:
         pipeline = Pipeline(
@@ -98,7 +98,6 @@ async def run_bot(transport: FastAPIWebsocketTransport, runner_args: RunnerArgum
                 user_aggregator,
                 llm,
                 DeepgramTTSService(api_key=os.environ["DEEPGRAM_API_KEY"]),
-                ConnectA2ATurnProcessor(context),
                 transport.output(),
                 assistant_aggregator,
             ]
@@ -110,7 +109,6 @@ async def run_bot(transport: FastAPIWebsocketTransport, runner_args: RunnerArgum
                 ConnectA2AChatInput(context),
                 user_aggregator,
                 llm,
-                ConnectA2ATurnProcessor(context),
                 transport.output(),
                 assistant_aggregator,
             ]

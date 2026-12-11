@@ -70,7 +70,7 @@ class FrameSerializer(BaseObject):
                 warn_deprecated(
                     "`FrameSerializer.InputParams.resampler_clear_after_secs` is deprecated "
                     "since 1.16.0 and will be removed in 2.0.0. No replacement.",
-                    stacklevel=4,
+                    stacklevel=3,
                 )
             return data
 
@@ -130,14 +130,19 @@ class FrameSerializer(BaseObject):
         self._sample_rate = setup.audio_in_sample_rate
 
     @abstractmethod
-    async def serialize(self, frame: Frame) -> str | bytes | None:
+    async def serialize(self, frame: Frame) -> str | bytes | list[str | bytes] | None:
         """Convert a frame to its serialized representation.
+
+        The output transport hands over every frame it writes, and the
+        ``EndFrame``, ``CancelFrame`` and ``InterruptionFrame`` it acts on, so
+        most frames have nothing to send.
 
         Args:
             frame: The frame to serialize.
 
         Returns:
-            Serialized frame data as string or bytes, or None when there is
+            Serialized frame data as string or bytes, a list of them for a frame
+            that becomes several messages, sent in order, or None when there is
             nothing to send for this frame: it isn't handled, or the serializer
             is buffering it and will emit it on a later call.
         """

@@ -792,7 +792,6 @@ async def _create_telephony_transport(
         from pipecat.serializers.amazon_connect import ConnectA2ASerializer
 
         serializer = ConnectA2ASerializer()
-        serializer.attach_sender(websocket.send_text)
         serializer.set_trace_context(websocket.headers.get("traceparent"))
         # INIT_SESSION decides voice or chat; the serializer answers it before the transport
         # starts reading, and the pipeline then starts on the next message.
