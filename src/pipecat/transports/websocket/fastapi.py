@@ -63,6 +63,9 @@ class FastAPIWebsocketParams(TransportParams):
         session_timeout: Session timeout in seconds, None for no timeout.
         fixed_audio_packet_size: Optional fixed-size packetization for raw PCM audio payloads.
             Useful when the remote WebSocket media endpoint requires strict audio framing.
+        audio_out_pacing_factor: Speed of audio output relative to realtime. ``1.0`` sends
+            audio exactly as fast as it plays. A larger value sends it ahead of playback, for
+            peers that buffer audio and need to be kept ahead of realtime.
         allowed_origins: List of allowed origins. Empty list allows all
             origins. When set, connections with a missing or disallowed Origin header
             are rejected. Defaults to ``PIPECAT_ALLOWED_ORIGINS`` env var
@@ -82,6 +85,7 @@ class FastAPIWebsocketParams(TransportParams):
     serializer: FrameSerializer | None = None
     session_timeout: int | None = None
     fixed_audio_packet_size: int | None = None
+    audio_out_pacing_factor: float = Field(default=1.0, gt=0)
     allowed_origins: list[str] = Field(default_factory=default_allowed_origins)
     ws_close_timeout: float = _WS_CLOSE_TIMEOUT_DEFAULT
 
@@ -466,7 +470,9 @@ class FastAPIWebsocketOutputTransport(BaseOutputTransport):
         await super().setup(setup)
 
         bytes_per_second = self.sample_rate * self._params.audio_out_channels * 2
-        self._send_interval = self.audio_chunk_size / bytes_per_second
+        self._send_interval = (
+            self.audio_chunk_size / bytes_per_second / self._params.audio_out_pacing_factor
+        )
 
         await self._client.setup(setup)
 
@@ -699,6 +705,11 @@ class FastAPIWebsocketTransport(BaseTransport):
         self._register_event_handler("on_client_connected")
         self._register_event_handler("on_client_disconnected")
         self._register_event_handler("on_session_timeout")
+
+    @property
+    def serializer(self) -> FrameSerializer | None:
+        """The frame serializer the transport encodes and decodes messages with."""
+        return self._params.serializer
 
     def input(self) -> FastAPIWebsocketInputTransport:
         """Get the input transport processor.
