@@ -107,7 +107,6 @@ async def run_bot(transport: FastAPIWebsocketTransport, runner_args: RunnerArgum
     # Connect re-sends the conversation so far on every connection.
     context = LLMContext(history_to_messages(call.history), tools=tools)
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(context)
-    serializer.set_context(context)
 
     if call.is_audio:
         pipeline = Pipeline(
