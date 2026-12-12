@@ -12,6 +12,8 @@ Run it with the API key that Connect sends as a bearer token, and expose it at a
     AMAZON_CONNECT_A2A_API_KEY=... python transports-amazon-connect.py -t amazon_connect
 
 The agent is on a voice contact when Connect negotiates audio, and on a chat contact otherwise.
+When Connect's own AI agent delegates a request to it instead (``call.is_delegated``), the agent
+answers that one request with a result and never talks to the customer.
 """
 
 import os
@@ -20,6 +22,8 @@ from typing import cast
 from dotenv import load_dotenv
 from loguru import logger
 
+from pipecat.adapters.llm.schemas.direct_function import DirectFunction
+from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
 from pipecat.frames.frames import FunctionCallResultProperties, LLMRunFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineWorker, ProcessorUnusablePolicy
@@ -49,6 +53,12 @@ INSTRUCTIONS = (
     "get_weather. If the customer asks about an account, ask for their account number, which "
     "they can say or enter on the keypad, and read it back to confirm. When the customer is "
     "done, or asks for a person, call end_call."
+)
+
+DELEGATE_INSTRUCTIONS = (
+    "You handle requests that a contact center assistant passes to you. Each message is a "
+    "request, not a customer. Look up the weather with get_weather when asked, and reply with "
+    "only the result in one short sentence of plain language, without lists or markdown."
 )
 
 # The runner turns on audio and sets up the serializer from Connect's INIT_SESSION.
@@ -83,12 +93,19 @@ async def run_bot(transport: FastAPIWebsocketTransport, runner_args: RunnerArgum
     call = cast(AmazonConnectCallData, runner_args.call_data)
     serializer = cast(ConnectA2ASerializer, transport.serializer)
 
+    # A delegate answers one request and returns; only an agent that talks to the customer
+    # decides when to hand the conversation back.
+    instructions = DELEGATE_INSTRUCTIONS if call.is_delegated else INSTRUCTIONS
+    tools: list[FunctionSchema | DirectFunction] = (
+        [get_weather] if call.is_delegated else [get_weather, end_call]
+    )
+
     llm = DeepgramLLMService(
         api_key=os.environ["DEEPGRAM_API_KEY"],
-        settings=DeepgramLLMService.Settings(system_instruction=INSTRUCTIONS),
+        settings=DeepgramLLMService.Settings(system_instruction=instructions),
     )
     # Connect re-sends the conversation so far on every connection.
-    context = LLMContext(history_to_messages(call.history), tools=[get_weather, end_call])
+    context = LLMContext(history_to_messages(call.history), tools=tools)
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(context)
     serializer.set_context(context)
 

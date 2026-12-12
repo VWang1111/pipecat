@@ -264,6 +264,7 @@ async def parse_telephony_websocket(websocket: "WebSocket"):
                 is_audio=bool(
                     init.get("audioInputConfiguration") or init.get("audioOutputConfiguration")
                 ),
+                interaction_mode=init.get("interactionMode", "HANDOFF"),
                 supported_finish_types=init.get("supportedFinishTypes", []),
                 history=init.get("history", []),
                 contact_context=init.get("contactContext"),

@@ -292,7 +292,7 @@ class TestParseEvalConnect(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(messages.index, 1)
 
 
-def _connect_init_message(audio: bool) -> str:
+def _connect_init_message(audio: bool, mode: str | None = None) -> str:
     init = {
         "instanceArn": "arn:instance",
         "contactArn": "arn:contact",
@@ -300,6 +300,8 @@ def _connect_init_message(audio: bool) -> str:
         "history": [{"messageId": "h", "role": "ROLE_USER", "parts": [{"text": "hi"}]}],
         "contactContext": {"channel": "VOICE"},
     }
+    if mode:
+        init["interactionMode"] = mode
     if audio:
         config = {"encoding": "LINEAR_PCM", "sampleRateHertz": 8000}
         init["audioInputConfiguration"] = config
@@ -360,6 +362,18 @@ class TestAmazonConnect(unittest.IsolatedAsyncioTestCase):
         _, call_data = await parse_telephony_websocket(ws)
 
         self.assertFalse(call_data.is_audio)
+
+    async def test_interaction_mode_defaults_to_handoff_and_reads_delegate(self):
+        for mode, delegated in ((None, False), ("HANDOFF", False), ("DELEGATE", True)):
+            ws = MagicMock()
+            ws.iter_text.return_value = MockAsyncIterator(
+                [_connect_init_message(audio=False, mode=mode)]
+            )
+
+            _, call_data = await parse_telephony_websocket(ws)
+
+            self.assertEqual(call_data.interaction_mode, mode or "HANDOFF")
+            self.assertEqual(call_data.is_delegated, delegated)
 
     async def _create(self, audio: bool):
         ws = MagicMock()
