@@ -46,7 +46,9 @@ load_dotenv(override=True)
 INSTRUCTIONS = (
     "You are a friendly assistant for a contact center. Keep replies to one or two short "
     "sentences of plain language, without lists or markdown. You can look up the weather with "
-    "get_weather. When the customer is done, or asks for a person, call end_call."
+    "get_weather. If the customer asks about an account, ask for their account number, which "
+    "they can say or enter on the keypad, and read it back to confirm. When the customer is "
+    "done, or asks for a person, call end_call."
 )
 
 # The runner turns on audio and sets up the serializer from Connect's INIT_SESSION.
@@ -124,6 +126,14 @@ async def run_bot(transport: FastAPIWebsocketTransport, runner_args: RunnerArgum
         if call.is_audio and not call.history:
             context.add_message({"role": "user", "content": "(The call has just connected.)"})
             await worker.queue_frames([LLMRunFrame()])
+
+    @serializer.event_handler("on_dtmf")
+    async def on_dtmf(serializer, digits):
+        # Connect sends the keypad digits as one string, once the caller has finished entering them.
+        context.add_message(
+            {"role": "user", "content": f"(The caller entered {digits} on the keypad.)"}
+        )
+        await worker.queue_frames([LLMRunFrame()])
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
