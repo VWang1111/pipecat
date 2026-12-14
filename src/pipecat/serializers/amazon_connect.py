@@ -52,11 +52,12 @@ Audio Format:
 """
 
 import base64
+import binascii
 import json
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from loguru import logger
 from pydantic import field_validator
@@ -76,13 +77,17 @@ from pipecat.frames.frames import (
     LLMContextUserTurnFrame,
     LLMFullResponseEndFrame,
     LLMFullResponseStartFrame,
+    LLMRunFrame,
     LLMTextFrame,
     OutputAudioRawFrame,
     OutputTransportMessageFrame,
     OutputTransportMessageUrgentFrame,
     TTSStoppedFrame,
     TTSTextFrame,
+    UserTurnResponseCancelFrame,
 )
+from pipecat.processors.aggregators.llm_context import LLMContext, LLMContextMessage
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.serializers.base_serializer import FrameSerializer
 
 EXTENSION_URI = "https://docs.aws.amazon.com/connect/a2a/ext/v1"
@@ -134,6 +139,41 @@ def error_message(
     return OutputTransportMessageFrame(
         message={_FAIL: {"errorCode": code, "errorReason": reason, "errorCategory": category}}
     )
+
+
+def is_init_session(message: dict[str, Any]) -> bool:
+    """Whether a decoded JSON-RPC message is Connect's ``INIT_SESSION`` request.
+
+    Args:
+        message: The decoded WebSocket frame.
+    """
+    try:
+        params = message["params"]["message"]
+        return (
+            message["method"] == "SendMessage"
+            and params["metadata"][_EVENT_TYPE] == "INIT_SESSION"
+            and isinstance(params["parts"][0]["data"]["initSession"], dict)
+        )
+    except (KeyError, IndexError, TypeError):
+        return False
+
+
+def history_to_messages(history: list[dict[str, Any]]) -> list[LLMContextMessage]:
+    """Convert the conversation history from ``INIT_SESSION`` to LLM context messages.
+
+    Args:
+        history: The serializer's ``history``: A2A messages, oldest first.
+
+    Returns:
+        ``user`` and ``assistant`` messages with the text of each A2A message.
+    """
+    messages = []
+    for item in history:
+        text = "".join(part.get("text", "") for part in item.get("parts", []))
+        if text:
+            role = "user" if item.get("role") == "ROLE_USER" else "assistant"
+            messages.append({"role": role, "content": text})
+    return cast(list[LLMContextMessage], messages)
 
 
 def _attr(key: str, value: str) -> dict:
@@ -472,6 +512,8 @@ class ConnectA2ASerializer(FrameSerializer):
         if isinstance(frame, LLMContextUserTurnFrame):
             # A later turn replaces an eager one that was answered speculatively.
             self._user_text = frame.text
+        elif isinstance(frame, UserTurnResponseCancelFrame):
+            self._user_text = ""  # The eager turn it came from was withdrawn.
         elif isinstance(frame, FunctionCallInProgressFrame):
             self._running_tools[frame.tool_call_id] = {
                 "id": frame.tool_call_id,
@@ -569,12 +611,13 @@ class ConnectA2ASerializer(FrameSerializer):
         """End the response: its last chunk, its trace, then the terminal status."""
         response = self._response
         if response is None or not response.is_open:
-            if finish is None and error is None:
+            if finish is None and error is None and not (response and response.tools):
                 self._response = None  # Nothing was sent for it.
                 return
-            # A finish or a failure needs a task to carry its trace and status.
+            # A finish, a failure, or tool calls without text need a task to carry their trace
+            # and status.
             response = self._response = response or _Response()
-            response.open("finish" if finish else "error")
+            response.open("finish" if finish else "error" if error else "tools")
         if error is None:
             if self._audio_session and response.artifact_started:
                 out.append(
@@ -627,8 +670,9 @@ class ConnectA2ASerializer(FrameSerializer):
         if response is None or not response.is_open:
             return
         # The interrupted artifact is left without a final chunk, as the protocol requires.
-        out.append(self._trace("", "", response.started_ns, response.tools))
+        out.append(self._trace(self._user_text, "", response.started_ns, response.tools))
         out.append(self._status("TASK_STATE_COMPLETED"))
+        self._user_text = ""
         self._response = None
 
     def _finish(self, spec: dict[str, Any], out: list[str | bytes]) -> None:
@@ -675,7 +719,7 @@ class ConnectA2ASerializer(FrameSerializer):
             ]
         try:
             return await self._handle(request)
-        except (AttributeError, IndexError, KeyError, TypeError) as e:
+        except (AttributeError, IndexError, KeyError, TypeError, binascii.Error) as e:
             logger.warning(f"{self}: malformed request from Connect: {e.__class__.__name__} ({e})")
             return [
                 self._error_reply(
@@ -1009,3 +1053,46 @@ class ConnectA2ASerializer(FrameSerializer):
             last=True,
             artifact_id=f"trace-{uuid.uuid4().hex[:6]}",
         )
+
+
+class ConnectA2AChatInput(FrameProcessor):
+    """Turns a chat customer message from Connect into a user message and runs the LLM.
+
+    Place it after the transport input and before the user context aggregator. When Connect
+    reports extended silence (``<EMPTY_USER_INPUT>``), it adds ``silence_message`` instead so the
+    agent can re-prompt the customer.
+    """
+
+    def __init__(
+        self,
+        context: LLMContext,
+        *,
+        silence_message: str = "(The customer has been silent. Check whether they are still there.)",
+        **kwargs,
+    ):
+        """Initialize the ConnectA2AChatInput.
+
+        Args:
+            context: The LLM context the customer message is added to.
+            silence_message: User message added when Connect reports extended silence.
+            **kwargs: Additional arguments passed to the parent FrameProcessor.
+        """
+        super().__init__(**kwargs)
+        self._context = context
+        self._silence_message = silence_message
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        """Handle a chat message, or forward any other frame.
+
+        Args:
+            frame: The frame to process.
+            direction: The direction of frame flow in the pipeline.
+        """
+        await super().process_frame(frame, direction)
+        message = frame.message if isinstance(frame, InputTransportMessageFrame) else None
+        if isinstance(message, dict) and message.get("type") == TEXT_INPUT_MESSAGE_TYPE:
+            text = self._silence_message if message["silence"] else message["text"]
+            self._context.add_message({"role": "user", "content": text})
+            await self.push_frame(LLMRunFrame())
+            return
+        await self.push_frame(frame, direction)

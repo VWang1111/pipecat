@@ -32,6 +32,7 @@ from pipecat.frames.frames import (
     OutputTransportMessageFrame,
     TTSStoppedFrame,
     TTSTextFrame,
+    UserTurnResponseCancelFrame,
 )
 from pipecat.serializers.amazon_connect import (
     EXTENSION_URI,
@@ -406,12 +407,21 @@ class TestVoiceOutput:
         ]
 
     @pytest.mark.asyncio
-    async def test_interruption_flushes_audio_still_playing_after_the_task_closed(self):
+    async def test_interruption_flushes_audio_still_playing_after_the_task_closed(
+        self, monkeypatch
+    ):
+        now = [1000.0]
+        monkeypatch.setattr("pipecat.serializers.amazon_connect.time.monotonic", lambda: now[0])
         serializer, _ = await make(VOICE_INIT)
         await ready(serializer)
-        await send(serializer, audio(), TTSStoppedFrame())
+        await send(serializer, audio(), TTSStoppedFrame())  # 20 ms of audio
+        now[0] += 0.01
         out = await send(serializer, InterruptionFrame())
         assert [event_of(r) for r in out] == ["INTERRUPTION"]
+
+        await send(serializer, audio(), TTSStoppedFrame())
+        now[0] += 0.05  # The audio has finished playing.
+        assert await send(serializer, InterruptionFrame()) == []
 
     @pytest.mark.asyncio
     async def test_idle_interruption_sends_nothing(self):
@@ -1185,3 +1195,46 @@ class TestReviewFindings:
         serializer = ConnectA2ASerializer()
         reply = await first(serializer, request("INIT_SESSION", CHAT_INIT, rpc_id=0))
         assert json.loads(raw(reply))["id"] == 0
+
+    @pytest.mark.asyncio
+    async def test_malformed_audio_padding_is_answered_with_invalid_params(self):
+        serializer, _ = await make(VOICE_INIT)
+        await ready(serializer)
+        bad = request(None, parts=[{"raw": "abc", "mediaType": "audio/lpcm"}])
+        assert error_reason(await serializer.deserialize(bad)) == "INVALID_PARAMS"
+
+    @pytest.mark.asyncio
+    async def test_a_withdrawn_eager_turn_is_not_reported_as_the_customer_input(self):
+        serializer, _ = await make(CHAT_INIT)
+        await ready(serializer)
+        await send(serializer, user_turn("speculative words"), UserTurnResponseCancelFrame())
+        out = await send(serializer, LLMTextFrame("Still there?"), LLMFullResponseEndFrame())
+        assert trace_contents(out)[0] == "(no transcript)"
+
+    @pytest.mark.asyncio
+    async def test_an_interrupted_response_trace_keeps_the_customer_input(self):
+        serializer, _ = await make(VOICE_INIT)
+        await ready(serializer)
+        await send(serializer, user_turn("my bill"), audio())
+        out = await send(serializer, InterruptionFrame())
+        assert trace_contents(out)[0] == "my bill"
+        # The input belongs to the interrupted turn only.
+        await send(serializer, audio())
+        out = await send(serializer, InterruptionFrame())
+        assert trace_contents(out)[0] == "(no transcript)"
+
+    @pytest.mark.asyncio
+    async def test_a_chat_turn_of_tool_calls_without_text_gets_a_trace_and_status(self):
+        serializer, _ = await make(CHAT_INIT)
+        await ready(serializer)
+        out = await send(
+            serializer,
+            user_turn("hang up"),
+            LLMFullResponseStartFrame(),
+            FunctionCallsStartedFrame([call("end_call", "c1")]),
+            FunctionCallInProgressFrame("end_call", "c1", {}),
+            LLMFullResponseEndFrame(),
+            FunctionCallResultFrame("end_call", "c1", {}, "ok", run_llm=False),
+        )
+        assert [event_of(r) for r in out] == ["TRACING_SPAN", "TASK_STATE_COMPLETED"]
+        assert spans_of(out)[1]["name"] == "execute_tool end_call"
